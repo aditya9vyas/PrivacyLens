@@ -19,14 +19,22 @@ flutter run -d chrome
 
 The app starts with your device theme. Use the moon or sun in the header to switch modes. Only the theme preference is saved in local storage.
 
-Choose **Try a sample image**. Check the four suggested masks, then drag a rectangle over Alex Morgan to hide the name. Tap any box or chip to toggle it. **Download PNG** exports a flattened copy at the original resolution. **Start over** releases the working canvas and OCR worker.
+Choose **Try a sample image**. Check the four suggested masks, then drag a rectangle over Alex Morgan to hide the name. Tap a mask label to toggle it. **Download PNG** exports a flattened copy at the original resolution. **Start over** releases the working canvas and OCR worker.
+
+## Editing
+
+Choose **Solid** or **Blur**, then draw a rectangle, oval or freehand brush stroke. Drag to size shapes. Adjust brush width and blur strength with the sliders. To change existing masks, select their labels and click **Apply blur to selected** or **Apply solid to selected**. Undo removes the last drawing.
+
+**Blur is a visual effect. Use solid masks for sensitive data.** Review the final image before sharing.
+
+![Mixed solid and blurred selections](docs/editor.png)
 
 ## How it works
 
 - Flutter renders the editor. Browser APIs decode PNG, JPEG and WebP files up to 24 megapixels.
-- Tesseract.js returns word coordinates. Dart joins words by line and maps pattern matches back to the original word boxes, including grouped card numbers.
+- Small images are enlarged for OCR. If no patterns match, a second scan uses stronger contrast and a different text layout. When OCR finds only unmatched text, you can cover all detected lines. Tesseract.js returns word coordinates. Dart joins words by line and maps pattern matches back to the original word boxes, including grouped card numbers.
 - Manual selections use image coordinates so resizing the preview preserves the selection.
-- Export paints opaque black rectangles on a separate canvas, rounding outwards to cover edge pixels. The original file stays unchanged.
+- The preview and PNG export share a Flutter canvas renderer. Solid rectangles round outwards to cover edge pixels. Opaque marks render after all blur effects. The original file stays unchanged.
 
 OCR can miss small, stylized or low-contrast text. Rules look for email, phone, IPv4, card, PAN and Aadhaar patterns. They do not verify identities or number validity. Names, faces, QR codes and addresses need manual review. Always inspect the exported image before sharing.
 

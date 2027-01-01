@@ -2,6 +2,24 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:privacy_lens/detect.dart';
 
 void main() {
+  test('handles spaced OCR words and mobile formats', () {
+    for (final pair in {
+      '+91 98765 43210': 'Phone',
+      '98765 43210': 'Phone',
+      'ABCDE 1234 F': 'PAN',
+      'alex @ example . org': 'Email',
+      '192 . 168 . 0 . 1': 'IP address',
+    }.entries) {
+      var x = 0;
+      final hits = detect([
+        [
+          for (final w in pair.key.split(' ')) [w, x, 0, x += 20, 14],
+        ],
+      ]);
+      expect(hits.single.label, pair.value);
+      expect(hits.single.rect.right, x + 5);
+    }
+  });
   test('covers complete grouped card and excludes label', () {
     final hits = detect([
       [

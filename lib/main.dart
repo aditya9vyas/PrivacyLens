@@ -5,13 +5,14 @@ import 'dart:ui' as ui;
 import 'package:material_ui/material_ui.dart';
 
 import 'detect.dart';
+import 'render.dart';
 
 @JS()
 external JSPromise<JSString> chooseImage(bool sample);
 @JS()
-external JSPromise<JSString> scanImage();
+external JSPromise<JSString> scanImage(bool retry);
 @JS()
-external void saveImage(String json);
+external void saveImage(JSUint8Array bytes);
 @JS()
 external void clearImage();
 
@@ -68,7 +69,7 @@ class _LensState extends State<Lens> {
   String message = '';
   final masks = <Mask>[];
   Offset? start;
-  Rect? draft;
+
   Future<void> open(bool sample) async {
     setState(() {
       busy = true;
@@ -79,8 +80,33 @@ class _LensState extends State<Lens> {
       if (data.isEmpty) return;
       final img = await decodeImageFromList(base64Decode(data));
       setState(() => photo = img);
-      final lines = jsonDecode((await scanImage().toDart).toDart);
+      List lines = jsonDecode((await scanImage(false).toDart).toDart);
       masks.addAll(detect(lines));
+      if (masks.isEmpty) {
+        final List retry = jsonDecode((await scanImage(true).toDart).toDart);
+        masks.addAll(detect(retry));
+        if (retry.length > lines.length) lines = retry;
+      }
+      automatic = masks.length;
+      if (automatic == 0) {
+        for (final List line in lines) {
+          if (line.isNotEmpty) {
+            textBoxes.add(
+              line
+                  .map<Rect>(
+                    (w) => Rect.fromLTRB(
+                      w[1] * 1.0,
+                      w[2] * 1.0,
+                      w[3] * 1.0,
+                      w[4] * 1.0,
+                    ),
+                  )
+                  .reduce((a, b) => a.expandToInclude(b))
+                  .inflate(3),
+            );
+          }
+        }
+      }
     } catch (e) {
       message = photo == null
           ? 'Choose a valid PNG, JPEG or WebP under 24 megapixels.'
@@ -304,17 +330,34 @@ class _LensState extends State<Lens> {
                           ),
                           const SizedBox(height: 8),
                           note(
-                            'Drag to add a black box. Tap a box or label to toggle it. Check for missed details.',
+                            'Drag to size a shape or paint with the brush. Tap a label to toggle a mask.',
                           ),
                           const SizedBox(height: 20),
                           if (busy) const LinearProgressIndicator(),
+                          if (!busy) controls(),
                           panel(editor(photo!)),
                           const SizedBox(height: 16),
                           if (!busy) ...[
-                            if (masks.isEmpty)
+                            if (masks.isEmpty && message.isEmpty) ...[
                               note(
-                                'No matches found. You can still draw boxes manually.',
+                                textBoxes.isEmpty
+                                    ? 'No readable text. Try a clearer crop or draw over private areas.'
+                                    : 'Text found, but no supported pattern matched. Draw a mask or cover all detected lines.',
                               ),
+                              if (textBoxes.isNotEmpty)
+                                TextButton(
+                                  onPressed: () => setState(() {
+                                    for (final box in textBoxes) {
+                                      masks.add(
+                                        Mask('Text', box)
+                                          ..blur = blur
+                                          ..strength = strength,
+                                      );
+                                    }
+                                  }),
+                                  child: const Text('Cover all detected text'),
+                                ),
+                            ],
                             Wrap(
                               spacing: 8,
                               runSpacing: 8,
@@ -323,6 +366,9 @@ class _LensState extends State<Lens> {
                                 for (final m in masks)
                                   FilterChip(
                                     label: Text(m.label),
+                                    avatar: m.blur
+                                        ? const Icon(Icons.blur_on)
+                                        : null,
                                     selected: m.active,
                                     onSelected: (v) =>
                                         setState(() => m.active = v),
@@ -343,26 +389,19 @@ class _LensState extends State<Lens> {
                                       photo!.dispose();
                                       photo = null;
                                       masks.clear();
+                                      textBoxes.clear();
+                                      automatic = 0;
+                                      tool = Tool.rectangle;
+                                      blur = false;
                                       message = '';
                                     });
                                   },
                                   child: const Text('Start over'),
                                 ),
                                 FilledButton.icon(
-                                  onPressed: masks.any((m) => m.active)
-                                      ? () => saveImage(
-                                          jsonEncode([
-                                            for (final m in masks.where(
-                                              (m) => m.active,
-                                            ))
-                                              [
-                                                m.rect.left,
-                                                m.rect.top,
-                                                m.rect.right,
-                                                m.rect.bottom,
-                                              ],
-                                          ]),
-                                        )
+                                  onPressed:
+                                      !saving && masks.any((m) => m.active)
+                                      ? download
                                       : null,
                                   icon: const Icon(Icons.download),
                                   label: const Text('Download PNG'),
@@ -383,12 +422,164 @@ class _LensState extends State<Lens> {
     );
   }
 
+  Tool tool = Tool.rectangle;
+  bool blur = false, saving = false;
+  double brush = 28, strength = 14;
+  int automatic = 0;
+  final textBoxes = <Rect>[];
+  Mask? draft;
+  Offset? last;
+
+  Future<void> download() async {
+    final img = photo!;
+    setState(() => saving = true);
+    try {
+      final recorder = ui.PictureRecorder();
+      Redactions(img, masks, preview: false).paint(
+        Canvas(recorder),
+        Size(img.width.toDouble(), img.height.toDouble()),
+      );
+      final picture = recorder.endRecording();
+      final output = await picture.toImage(img.width, img.height);
+      picture.dispose();
+      final data = await output.toByteData(format: ui.ImageByteFormat.png);
+      output.dispose();
+      saveImage(data!.buffer.asUint8List().toJS);
+    } catch (_) {
+      setState(() => message = 'Export failed. Try a smaller image.');
+    } finally {
+      setState(() => saving = false);
+    }
+  }
+
+  Widget controls() => Column(
+    children: [
+      Wrap(
+        alignment: WrapAlignment.center,
+        crossAxisAlignment: WrapCrossAlignment.center,
+        spacing: 8,
+        runSpacing: 6,
+        children: [
+          for (final b in [false, true])
+            ChoiceChip(
+              showCheckmark: false,
+              avatar: Icon(b ? Icons.blur_on : Icons.square, size: 17),
+              label: Text(b ? 'Blur' : 'Solid'),
+              selected: b == blur,
+              onSelected: (_) => setState(() => blur = b),
+            ),
+          const SizedBox(width: 6),
+          for (final t in Tool.values)
+            ChoiceChip(
+              showCheckmark: false,
+              avatar: Icon(
+                [
+                  Icons.crop_square,
+                  Icons.circle_outlined,
+                  Icons.brush,
+                ][t.index],
+                size: 18,
+              ),
+              label: Text(['Rectangle', 'Oval', 'Brush'][t.index]),
+              selected: tool == t,
+              onSelected: (_) => setState(() => tool = t),
+            ),
+          IconButton(
+            tooltip: 'Undo last drawing',
+            onPressed: masks.length > automatic
+                ? () => setState(() => masks.removeLast())
+                : null,
+            icon: const Icon(Icons.undo),
+          ),
+          if (masks.isNotEmpty)
+            TextButton(
+              onPressed: () => setState(() {
+                for (final m in masks.where((m) => m.active)) {
+                  m.blur = blur;
+                  m.strength = strength;
+                }
+              }),
+              child: Text('Apply ${blur ? "blur" : "solid"} to selected'),
+            ),
+        ],
+      ),
+      if (tool == Tool.brush || blur)
+        Wrap(
+          alignment: WrapAlignment.center,
+          children: [
+            if (tool == Tool.brush)
+              slider(
+                'Brush size',
+                brush,
+                4,
+                100,
+                (v) => setState(() => brush = v),
+              ),
+            if (blur)
+              slider(
+                'Blur strength',
+                strength,
+                4,
+                48,
+                (v) => setState(() => strength = v),
+              ),
+          ],
+        ),
+      if (blur || masks.any((m) => m.active && m.blur))
+        note(
+          'Blur can leave text readable. Use solid masks for private details.',
+        ),
+      const SizedBox(height: 10),
+    ],
+  );
+  Widget slider(
+    String label,
+    double value,
+    double min,
+    double max,
+    ValueChanged<double> change,
+  ) => SizedBox(
+    width: 285,
+    child: Row(
+      children: [
+        Text('$label ${value.round()}'),
+        Expanded(
+          child: Slider(value: value, min: min, max: max, onChanged: change),
+        ),
+      ],
+    ),
+  );
+
   Widget editor(ui.Image img) => LayoutBuilder(
     builder: (context, c) {
-      final scale = Size(img.width.toDouble(), img.height.toDouble());
-      final s = (c.maxWidth / scale.width)
-          .clamp(0.0, 540 / scale.height)
+      final size = Size(img.width.toDouble(), img.height.toDouble());
+      final s = (c.maxWidth / size.width)
+          .clamp(0.0, 480 / size.height)
           .toDouble();
+      void draw(Offset point) {
+        final p = point / s;
+        final bounds = Rect.fromPoints(start!, p).intersect(Offset.zero & size);
+        if (tool == Tool.brush) {
+          draft ??= Mask('Brush', bounds)..path = Path();
+          extendBrush(draft!.path!, last ?? start!, p, brush / (2 * s));
+          last = p;
+        } else {
+          draft = Mask(tool == Tool.oval ? 'Oval' : 'Rectangle', bounds);
+          if (tool == Tool.oval) draft!.path = Path()..addOval(bounds);
+        }
+        draft!
+          ..blur = blur
+          ..strength = strength;
+      }
+
+      void finish() {
+        if (draft != null && (tool == Tool.brush || !draft!.rect.isEmpty)) {
+          masks.add(draft!);
+        }
+        draft = null;
+        last = null;
+      }
+
       return Center(
         child: MouseRegion(
           cursor: SystemMouseCursors.precise,
@@ -397,62 +588,39 @@ class _LensState extends State<Lens> {
             behavior: HitTestBehavior.opaque,
             onTapUp: busy
                 ? null
-                : (d) {
+                : (d) => setState(() {
+                    if (tool == Tool.brush) {
+                      start = d.localPosition / s;
+                      draw(d.localPosition);
+                      finish();
+                      return;
+                    }
                     for (final m in masks.reversed) {
-                      if (m.rect.contains(d.localPosition / s)) {
-                        setState(() => m.active = !m.active);
+                      if (m.contains(d.localPosition / s)) {
+                        m.active = !m.active;
                         break;
                       }
                     }
-                  },
-            onPanDown: (d) => start = d.localPosition / s,
+                  }),
+            onPanDown: (d) {
+              start = d.localPosition / s;
+              last = null;
+            },
+            onPanStart: busy
+                ? null
+                : (d) => setState(() => draw(d.localPosition)),
             onPanUpdate: busy
                 ? null
-                : (d) => setState(
-                    () => draft = Rect.fromPoints(
-                      start!,
-                      d.localPosition / s,
-                    ).intersect(Offset.zero & scale),
-                  ),
-            onPanCancel: () => setState(() => draft = null),
-            onPanEnd: busy
-                ? null
-                : (_) => setState(() {
-                    if (draft != null && !draft!.isEmpty) {
-                      masks.add(Mask('Manual', draft!));
-                    }
-                    draft = null;
-                  }),
+                : (d) => setState(() => draw(d.localPosition)),
+            onPanCancel: () => setState(() {
+              draft = null;
+              last = null;
+            }),
+            onPanEnd: busy ? null : (_) => setState(finish),
             child: ClipRect(
-              child: Stack(
-                children: [
-                  RawImage(
-                    image: img,
-                    width: scale.width * s,
-                    height: scale.height * s,
-                    fit: BoxFit.fill,
-                  ),
-                  for (final m in [
-                    ...masks,
-                    if (draft != null) Mask('', draft!),
-                  ])
-                    Positioned.fromRect(
-                      rect: Rect.fromLTRB(
-                        m.rect.left * s,
-                        m.rect.top * s,
-                        m.rect.right * s,
-                        m.rect.bottom * s,
-                      ),
-                      child: DecoratedBox(
-                        decoration: BoxDecoration(
-                          color: m.active ? Colors.black : null,
-                          border: m.active
-                              ? null
-                              : Border.all(color: violet, width: 2),
-                        ),
-                      ),
-                    ),
-                ],
+              child: CustomPaint(
+                size: size * s,
+                painter: Redactions(img, [...masks, ?draft]),
               ),
             ),
           ),
