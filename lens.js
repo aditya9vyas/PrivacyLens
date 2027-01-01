@@ -37,28 +37,37 @@ function chooseImage(sample) {
     input.click();
   });
 }
-async function scanImage(){
+async function scanImage(retry=false){
   try {
     worker ??= await Tesseract.createWorker('eng',1,{
       workerPath:'ocr/worker.min.js', corePath:new URL('ocr/tesseract-core-lstm.wasm.js',document.baseURI).href,
       langPath:new URL('ocr',document.baseURI).href, workerBlobURL:false
     });
-    await worker.setParameters({tessedit_pageseg_mode:'11'});
-    const {data}=await worker.recognize(source,{}, {blocks:true});
-    const lines=data.blocks.flatMap(b=>b.paragraphs.flatMap(p=>p.lines.map(l=>
-      l.words.map(w=>[w.text,w.bbox.x0,w.bbox.y0,w.bbox.x1,w.bbox.y1]))));
+    // Keep the original canvas untouched for export. Limit temporary OCR memory.
+    const scale = Math.max(1,Math.min(3,Math.sqrt(4000000/(source.width*source.height))));
+    const input=document.createElement('canvas');
+    input.width=Math.round(source.width*scale);
+    input.height=Math.round(source.height*scale);
+    const g=input.getContext('2d');
+    g.fillStyle='white';
+    g.fillRect(0,0,input.width,input.height);
+    g.filter=retry?'grayscale(1) contrast(160%)':'none';
+    g.drawImage(source,0,0,input.width,input.height);
+    await worker.setParameters({tessedit_pageseg_mode:retry?'6':'11'});
+    const {data}=await worker.recognize(input,{}, {blocks:true});
+    const lines=(data.blocks||[]).flatMap(b=>b.paragraphs.flatMap(p=>p.lines.map(l=>
+      l.words.map(w=>[w.text,w.bbox.x0/scale,w.bbox.y0/scale,w.bbox.x1/scale,w.bbox.y1/scale])))).filter(l=>l.length);
+    input.width=0;
     return JSON.stringify(lines);
   } catch(e) {worker?.terminate(); worker=null; throw e;}
 }
-function saveImage(json){
-  const out=document.createElement('canvas');
-  out.width=source.width; out.height=source.height;
-  const c=out.getContext('2d');
-  c.drawImage(source,0,0);
-  for(const [x,y,r,b] of JSON.parse(json))
-    c.fillRect(Math.floor(x),Math.floor(y),Math.ceil(r)-Math.floor(x),Math.ceil(b)-Math.floor(y));
+function saveImage(bytes){
+  const url=URL.createObjectURL(new Blob([bytes],{type:'image/png'}));
   const link=document.createElement('a');
-  link.href=out.toDataURL(); link.download='privacy-lens.png'; link.click();
+  link.href=url;
+  link.download='privacy-lens.png';
+  link.click();
+  setTimeout(()=>URL.revokeObjectURL(url),60000);
 }
 function clearImage(){ source.width=0; worker?.terminate(); worker=null; }
 
