@@ -18,24 +18,38 @@ external void clearImage();
 const violet = Color(0xff6243db),
     ink = Color(0xff191832),
     muted = Color(0xff63657b);
+@JS()
+external bool prefersDark();
+@JS()
+external void rememberTheme(bool dark);
+final mode = ValueNotifier<bool>(prefersDark());
 void main() => runApp(
-  MaterialApp(
-    debugShowCheckedModeBanner: false,
-    title: 'PrivacyLens',
-    theme: ThemeData(
-      colorScheme: ColorScheme.fromSeed(seedColor: violet),
-      scaffoldBackgroundColor: const Color(0xfff7f7fc),
-      filledButtonTheme: FilledButtonThemeData(
-        style: FilledButton.styleFrom(
-          backgroundColor: violet,
-          minimumSize: const Size(0, 50),
-          shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(12),
+  ValueListenableBuilder<bool>(
+    valueListenable: mode,
+    builder: (_, dark, child) => MaterialApp(
+      debugShowCheckedModeBanner: false,
+      title: 'PrivacyLens',
+      theme: ThemeData(
+        colorScheme: ColorScheme.fromSeed(
+          seedColor: violet,
+          brightness: dark ? Brightness.dark : Brightness.light,
+        ),
+        scaffoldBackgroundColor: dark
+            ? const Color(0xff11111c)
+            : const Color(0xfff7f7fc),
+        filledButtonTheme: FilledButtonThemeData(
+          style: FilledButton.styleFrom(
+            foregroundColor: Colors.white,
+            backgroundColor: violet,
+            minimumSize: const Size(0, 50),
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(12),
+            ),
           ),
         ),
       ),
+      home: const Lens(),
     ),
-    home: const Lens(),
   ),
 );
 
@@ -46,6 +60,9 @@ class Lens extends StatefulWidget {
 }
 
 class _LensState extends State<Lens> {
+  bool get dark => Theme.of(context).brightness == Brightness.dark;
+  Color get surface => dark ? const Color(0xff1e1e30) : Colors.white;
+  Color get green => dark ? const Color(0xff73e3be) : const Color(0xff11816b);
   ui.Image? photo;
   bool busy = false;
   String message = '';
@@ -80,21 +97,27 @@ class _LensState extends State<Lens> {
       fontSize: size,
       fontWeight: FontWeight.w800,
       letterSpacing: -size * .035,
-      color: ink,
+      color: dark ? Colors.white : ink,
     ),
   );
   Widget note(String s) => Text(
     s,
     textAlign: TextAlign.center,
-    style: const TextStyle(color: muted, fontSize: 15, height: 1.5),
+    style: TextStyle(
+      color: dark ? const Color(0xffc2c1da) : muted,
+      fontSize: 15,
+      height: 1.5,
+    ),
   );
   Widget panel(Widget child) => Container(
     width: double.infinity,
     padding: const EdgeInsets.all(24),
     decoration: BoxDecoration(
-      color: Colors.white,
+      color: surface,
       borderRadius: BorderRadius.circular(22),
-      border: Border.all(color: const Color(0xffe3e2f0)),
+      border: Border.all(
+        color: dark ? const Color(0xff39394f) : const Color(0xffe3e2f0),
+      ),
       boxShadow: const [
         BoxShadow(
           color: Color(0x096141ac),
@@ -113,27 +136,41 @@ class _LensState extends State<Lens> {
         child: Column(
           children: [
             Container(
-              color: Colors.white,
+              color: surface,
               height: 74,
               padding: EdgeInsets.symmetric(horizontal: wide ? 48 : 16),
               child: Row(
                 children: [
-                  const Icon(Icons.shield_outlined, color: violet, size: 32),
+                  Icon(
+                    Icons.shield_outlined,
+                    color: Theme.of(context).colorScheme.primary,
+                    size: 32,
+                  ),
                   const SizedBox(width: 8),
                   title('PrivacyLens', 22),
                   const Spacer(),
-                  const Icon(
-                    Icons.lock_outline,
-                    size: 16,
-                    color: Color(0xff11816b),
-                  ),
+                  Icon(Icons.lock_outline, size: 16, color: green),
                   const SizedBox(width: 6),
-                  Text(
-                    wide ? 'Processed on your device' : 'On device',
-                    style: const TextStyle(
-                      color: Color(0xff11816b),
-                      fontWeight: FontWeight.w600,
+                  if (MediaQuery.sizeOf(context).width > 360)
+                    Text(
+                      wide ? 'Processed on your device' : 'On device',
+                      style: TextStyle(
+                        color: green,
+                        fontWeight: FontWeight.w600,
+                      ),
                     ),
+                  const SizedBox(width: 10),
+                  IconButton(
+                    tooltip: dark ? 'Use light mode' : 'Use dark mode',
+                    icon: Icon(
+                      dark
+                          ? Icons.light_mode_outlined
+                          : Icons.dark_mode_outlined,
+                    ),
+                    onPressed: () {
+                      mode.value = !mode.value;
+                      rememberTheme(mode.value);
+                    },
                   ),
                 ],
               ),
@@ -254,7 +291,9 @@ class _LensState extends State<Lens> {
                                 Chip(
                                   label: Text(label),
                                   side: BorderSide.none,
-                                  backgroundColor: const Color(0xffeeecf9),
+                                  backgroundColor: dark
+                                      ? const Color(0xff302d49)
+                                      : const Color(0xffeeecf9),
                                 ),
                             ],
                           ),
@@ -354,6 +393,8 @@ class _LensState extends State<Lens> {
         child: MouseRegion(
           cursor: SystemMouseCursors.precise,
           child: GestureDetector(
+            excludeFromSemantics: true,
+            behavior: HitTestBehavior.opaque,
             onTapUp: busy
                 ? null
                 : (d) {

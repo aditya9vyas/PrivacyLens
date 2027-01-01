@@ -40,7 +40,7 @@ function chooseImage(sample) {
 async function scanImage(){
   try {
     worker ??= await Tesseract.createWorker('eng',1,{
-      workerPath:'ocr/worker.min.js', corePath:'ocr/tesseract-core-lstm.wasm.js',
+      workerPath:'ocr/worker.min.js', corePath:new URL('ocr/tesseract-core-lstm.wasm.js',document.baseURI).href,
       langPath:new URL('ocr',document.baseURI).href, workerBlobURL:false
     });
     await worker.setParameters({tessedit_pageseg_mode:'11'});
@@ -61,3 +61,14 @@ function saveImage(json){
   link.href=out.toDataURL(); link.download='privacy-lens.png'; link.click();
 }
 function clearImage(){ source.width=0; worker?.terminate(); worker=null; }
+
+function prefersDark(){
+  try {
+    const saved = localStorage.getItem('PrivacyLens.theme');
+    if (saved) return saved === 'dark';
+  } catch {}
+  return matchMedia('(prefers-color-scheme: dark)').matches;
+}
+function rememberTheme(dark){
+  try { localStorage.setItem('PrivacyLens.theme', dark ? 'dark' : 'light'); } catch {}
+}

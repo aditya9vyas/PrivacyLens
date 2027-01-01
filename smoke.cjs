@@ -2,15 +2,35 @@ const {chromium}=require('playwright');
 (async()=>{
 const browser=await chromium.launch({channel:'chrome'});
 try{
-const p=await browser.newPage({viewport:{width:1200,height:1000}});
+const p=await browser.newPage({colorScheme:'light',viewport:{width:1200,height:1000}});
 p.on('pageerror',console.error);
 p.on('console',m=>console.log(m.text().slice(0,150)));
-await p.goto('http://127.0.0.1:8764');
+await p.goto(process.argv[2]||'http://127.0.0.1:8764');
 await p.waitForSelector('flt-glass-pane',{state:'attached',timeout:10000}).catch(()=>{});
 await p.waitForTimeout(1500);
+await p.mouse.click(1132,37);
+await p.waitForFunction(()=>localStorage.getItem('PrivacyLens.theme')==='dark');
+await p.reload();
+await p.waitForSelector('flt-glass-pane',{state:'attached'});
+await p.waitForTimeout(1300);
+if(process.env.SEMANTICS) await p.locator('flt-semantics-placeholder').evaluate(e=>e.click());
 await p.screenshot({path:'/tmp/lens-home.png'});
-await p.mouse.click(600,570);
-await p.waitForTimeout(3500);
+if (process.env.UPLOAD) {
+  const chooser=p.waitForEvent('filechooser');
+  await p.mouse.click(600,515);
+  const sample=await p.evaluate(()=>{
+    const canvas=document.createElement('canvas');
+    canvas.width=1200; canvas.height=750;
+    const g=canvas.getContext('2d');
+    g.fillStyle='white'; g.fillRect(0,0,1200,750);
+    g.fillStyle='black'; g.font='36px Arial';
+    ['Alex Morgan','alex@example.com','9876543210','4242 4242 4242 4242','192.168.1.25'].forEach((v,i)=>g.fillText(v,440,240+i*105));
+    return canvas.toDataURL().split(',')[1];
+  });
+  await (await chooser).setFiles({name:'example.png',mimeType:'image/png',buffer:Buffer.from(sample,'base64')});
+} else await p.mouse.click(600,570);
+if (process.env.SEMANTICS) await p.getByText('Download PNG').waitFor();
+else await p.waitForTimeout(process.argv[2]?12000:3500);
 await p.screenshot({path:'/tmp/lens-review.png'});
 console.log((await p.locator('body').innerText()).slice(-400));
 await p.mouse.move(477,378);
@@ -27,6 +47,8 @@ const g=c.getContext('2d');g.drawImage(img,0,0);
 return [230,335,440,545,650].map(y=>[...g.getImageData(450,y,1,1).data])
 },bytes.toString('base64'));
 require('node:assert/strict').deepEqual(pixels,Array(5).fill([0,0,0,255]));
+await p.mouse.click(1132,37);
+await p.waitForFunction(()=>localStorage.getItem('PrivacyLens.theme')==='light');
 console.log('All five mask samples passed');
 }finally{await browser.close()}
 })();

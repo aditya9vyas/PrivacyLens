@@ -1,5 +1,7 @@
 # PrivacyLens
 
+[Open the live demo](https://aditya9vyas.github.io/PrivacyLens/) · No sign-in required
+
 Redact screenshots before sharing them in bug reports, support tickets or public posts. PrivacyLens runs English OCR in a browser worker. The app never sends image pixels or recognized text to a server.
 
 ![Review of a fictional account with four fields covered](docs/review.png)
@@ -14,6 +16,8 @@ bash prepare.sh
 flutter pub get
 flutter run -d chrome
 ```
+
+The app starts with your device theme. Use the moon or sun in the header to switch modes. Only the theme preference is saved in local storage.
 
 Choose **Try a sample image**. Check the four suggested masks, then drag a rectangle over Alex Morgan to hide the name. Tap any box or chip to toggle it. **Download PNG** exports a flattened copy at the original resolution. **Start over** releases the working canvas and OCR worker.
 
@@ -39,8 +43,14 @@ In another terminal run `node smoke.cjs`. The Chrome test opens the sample, adds
 
 The build copies Tesseract.js, its WebAssembly core and the English trained model from npm packages using `prepare.sh`. Generated OCR files are excluded from Git.
 
-## Accessibility limitation
+## Dark mode
 
-Manual drawing passed the standard Chrome mouse test. With Flutter web semantics enabled, the automated drag did not create a box. Verify each selection visually before downloading.
+![Dark mode screenshot](docs/dark.png)
 
-![PrivacyLens opening screen](docs/home.png)
+## GitHub Pages
+
+Run `bash build-pages.sh` after installing dependencies. Publish the contents of `build/web/` including `.nojekyll` at the root of the separate `gh-pages` branch. The relative base supports project URLs. Pushing source to main alone does not publish changes.
+
+Run `SEMANTICS=1 node smoke.cjs https://aditya9vyas.github.io/PrivacyLens/` to test the published site with Flutter web semantics enabled.
+
+Set `UPLOAD=1` alongside `SEMANTICS=1` to exercise the file picker with a synthetic PNG instead of the built-in sample.
